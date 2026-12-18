@@ -1,14 +1,15 @@
 /* SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Philip Bos */
 :root {
-  --bg: #e7e6e1; --card: #f6f5f1; --ink: #1b1b1d; --muted: #6d6d72; --line: #d2d0c9; --screen: #000;
-  --k1: #3d8bff; --k2: #30d07a; --k3: #9a9aa2; --k3s: #e6e6e6; --k4: #ff7a1a; --rec: #ff3c3c;
+  /* SPOOL: studio steel, VU amber, signal red */
+  --bg: #e4e8ec; --card: #f3f5f7; --ink: #14181d; --muted: #5d6875; --line: #cbd2d9; --screen: #14181d;
+  --k1: #ffb347; --k2: #6e8fad; --k3: #93a0ad; --k3s: #c9d3dd; --k4: #e8962e; --rec: #ff4d4d;
   --radius: 14px; --shadow: 0 1px 0 rgba(0,0,0,.04), 0 6px 18px rgba(0,0,0,.05);
   font-family: ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #131315; --card: #1c1c1f; --ink: #ececec; --muted: #8d8d95; --line: #2c2c31; --k3: #c8c8cc; color-scheme: dark; }
+  :root { --bg: #14181d; --card: #1e242b; --ink: #eef1f4; --muted: #93a0ad; --line: #2a323b; --k3: #c9d3dd; color-scheme: dark; }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }

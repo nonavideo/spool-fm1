@@ -1,4 +1,11 @@
-<p align="center"><img src="docs/img/banner.png" alt="ECHOFIELD, a granular sampler firmware for the M-VAVE FM-1" width="720"></p>
+<p align="center"><img src="docs/img/banner.png" alt="SPOOL, a reel-to-reel skin for ECHOFIELD on the M-VAVE FM-1" width="720"></p>
+
+> **This fork: SPOOL.** ECHOFIELD with a reel-to-reel skin in studio steel: a tape deck above the sample whose reels
+> turn with SCAN and brake under FREEZE, a tape-echo DELAY page, rings of tape for REVERB, a shelf of reels for
+> STORAGE, splice marks for START and END, a VU needle while RESAMPLE records. It is the theme a fresh install starts
+> in; SYSTEM (GLO) > K1 THEME switches between SPOOL, COLOUR, MONO and AMBER. Every push to the `spool` branch builds
+> the firmware package on GitHub (Actions > spool build > Artifacts). Everything else is ECHOFIELD, below.
+
 
 <p align="center">
   <b>A free, open-source granular sampler firmware for the M-VAVE FM-1</b><br>

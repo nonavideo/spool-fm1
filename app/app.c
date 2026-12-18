@@ -1657,8 +1657,10 @@ static void spool_step(void)
     spool_ms = now;
     if (dt > 0.2f)
         dt = 0.2f;
-    if (!c->freeze && (c->play || c->nnotes || ef_meter()->env > 0.01f))
+    if (!c->freeze && !((c->punch >> PUNCH_FREEZE) & 1u) && (c->play || c->nnotes || ef_meter()->env > 0.01f))
         sp = 0.18f + pv[P_SCAN] * 0.9f + (pv[P_SCAN] < 0.0f ? -0.36f : 0.0f);
+    if ((c->punch >> PUNCH_REVERSE) & 1u)    /* REVERSE held: the reels run back */
+        sp = -sp;
     spool_turn += sp * dt;
     if (spool_turn > 1000.0f || spool_turn < -1000.0f)
         spool_turn = 0.0f;
@@ -1668,7 +1670,7 @@ static void spool_step(void)
 #define SP_PATH (FIELD_Y + 78)
 static void spool_deck(void)
 {
-    const int br = ef_ctl()->freeze != 0;
+    const int br = ef_ctl()->freeze || ((ef_ctl()->punch >> PUNCH_FREEZE) & 1u);
     spool_step();
     reel(58, SP_CY, 28, spool_turn, br);
     reel(182, SP_CY, 21, spool_turn * 1.33f, br);
@@ -1737,6 +1739,35 @@ static void draw_field_grains(int big)
             sw = (int32_t)m->spread * 240 / 255;
     if (sp)
         spool_deck();
+    if (sp && ef_rec_on()) {             /* SPOOL, RESAMPLE: a VU needle and the take's length, in place of the strip */
+        static float vu;
+        const int32_t px = 120, py = FIELD_Y + 122;
+        const float full = (float)(REC_NSEC * EF_SEC_SAMPLES), got = (float)ef_rec_frames();
+        float lv = fm_sqrtf(fm_clampf(ui.peak_q, 0.0f, 1.0f)), an;
+        char t[24], b[12];
+        vu = lv > vu ? lv : vu * 0.85f + lv * 0.15f;
+        for (i = 0; i < 11; i++) {       /* the scale: 11 ticks over 120 degrees, the top two red */
+            an = 0.0833f + 0.3333f * (1.0f - (float)i / 10.0f);
+            cv_line(px + (int32_t)(fm_sin_turns(an + 0.25f) * 30.0f), py - (int32_t)(fm_sin_turns(an) * 30.0f),
+                    px + (int32_t)(fm_sin_turns(an + 0.25f) * 35.0f), py - (int32_t)(fm_sin_turns(an) * 35.0f),
+                    i >= 9 ? col_rec : col_gray);
+        }
+        an = 0.0833f + 0.3333f * (1.0f - fm_clampf(vu, 0.0f, 1.0f));
+        cv_line(px, py, px + (int32_t)(fm_sin_turns(an + 0.25f) * 33.0f), py - (int32_t)(fm_sin_turns(an) * 33.0f), col_text);
+        disc(px, py, 2, col_text);
+        cv_rect(20, FIELD_Y + 128, 200, 4, col_line);
+        cv_rect(20, FIELD_Y + 128, (int32_t)(200.0f * fm_clampf(got / full, 0.0f, 1.0f)), 4, col_rec);
+        dec1_text(got / 22050.0f, b);
+        t[0] = 0;
+        text_cat(t, "RESAMPLE  ");
+        text_cat(t, b);
+        text_cat(t, "S");
+        cv_text(20, FIELD_Y + 133, &FONT_T, t, col_text);
+        dec1_text(full / 22050.0f, b);
+        text_cat(b, "S MAX");
+        text_r(220, FIELD_Y + 133, &FONT_T, b, col_gray);
+        return;
+    }
     /* the spread around the playhead */
     if (sw > 0)
         cv_rect(cx - sw / 2, mid - amp - 4, sw < 2 ? 2 : sw, 2 * amp + 8, mix565(col_bg, mc, 40));
@@ -1830,6 +1861,14 @@ static void draw_fx(void)                /* an OP-1-ish picture of the effect pa
         cv_rect(x0, bot, w, 1, col_line);
     if (nm[0] == 'F') {                  /* FILTER: the response, log frequency */
         int ft = (int)pv[P_FILTER_TYPE];
+        if (spool()) {                   /* SPOOL: a grid behind it, its ends marked */
+            for (i = 1; i < 6; i++)
+                cv_rect(x0 + w * i / 6, top, 1, h, col_line);
+            for (i = 1; i < 4; i++)
+                cv_rect(x0, top + h * i / 4, w, 1, col_line);
+            cv_text(x0, bot + 3, &FONT_T, "20 HZ", col_gray);
+            text_r(x0 + w, bot + 3, &FONT_T, "20 KHZ", col_gray);
+        }
         float fc = 30.0f * fm_powf(600.0f, pv[P_CUTOFF]), q = 1.0f / (2.0f - 1.94f * pv[P_RESO]);
         int32_t px = -1, py = 0;
         for (i = 0; i < w; i += 2) {
@@ -1844,6 +1883,8 @@ static void draw_fx(void)                /* an OP-1-ish picture of the effect pa
             py = y;
         }
         cv_rect(x0 + (int32_t)(fm_log2f(fc / 20.0f) / fm_log2f(1000.0f) * (float)w), top, 1, h, b);
+        if (spool())
+            text_r(x0 + (int32_t)(fm_log2f(fc / 20.0f) / fm_log2f(1000.0f) * (float)w) - 3, top, &FONT_T, "CUT", b);
     } else if (nm[0] == 'D' && spool()) {   /* DELAY, SPOOL: a tape echo, the loop, its record and play heads */
         const int32_t cy = FIELD_Y + 56, ph = 64 + (int32_t)((pv[P_DLY_TIME] - 20.0f) / 980.0f * 112.0f);
         float g = 1.0f;
@@ -1935,6 +1976,12 @@ static void draw_fx(void)                /* an OP-1-ish picture of the effect pa
                 float an = ph * (k ? 0.8f : 1.0f) + (float)r / 3.0f;   /* the take-up reel, fuller, a little slower */
                 cv_line(cx, cy, cx + (int32_t)(fm_sin_turns(an + 0.25f) * 30.0f), cy + (int32_t)(fm_sin_turns(an) * 30.0f), b);
             }
+        }
+        if (spool()) {                   /* SPOOL: the capstan and its pinch roller under the tape */
+            disc(120, FIELD_Y + 114, 8, col_dim);
+            ring(120, FIELD_Y + 114, 8, col_gray);
+            disc(120, FIELD_Y + 100, 4, col_text);
+            text_c(120, FIELD_Y + 126, &FONT_T, "CAPSTAN", col_gray);
         }
         for (i = 68; i < 172; i += 2)    /* the tape: its flutter travelling along it */
             cv_rect(i, FIELD_Y + 100 + (int32_t)(fm_sin_turns((float)i / 40.0f + sec * 0.5f) * wob), 2, spool() ? 3 : 2,
@@ -2256,7 +2303,11 @@ static void draw_field_content(void)
                 text_cat(t, dir.slot[cur_slot].name);
             } else
                 text_cat(t, cur_slot == -1 ? "SEED (BANK EMPTY)" : "UNSAVED TAKE");
-            cv_text(6, FIELD_Y + 4, &FONT_XS, t, col_text);
+            if (spool()) {               /* SPOOL: the sample's name on a reel label */
+                cv_rect(4, FIELD_Y + 3, text_w(&FONT_XS, t) + 6, 12, col_label);
+                cv_text(7, FIELD_Y + 4, &FONT_XS, t, col_bg);
+            } else
+                cv_text(6, FIELD_Y + 4, &FONT_XS, t, col_text);
             if (cur_slot >= 0) {
                 dec1_text((float)dir.slot[cur_slot].frames / (float)dir.slot[cur_slot].rate, a);
                 text_cat(a, "S");
@@ -2266,7 +2317,7 @@ static void draw_field_content(void)
                 text_c(120, FIELD_Y + FIELD_H - 16, &FONT_XS, "LISTENING  -  EDIT: STOP", col_text);
             else
                 text_c(120, FIELD_Y + FIELD_H - 16, &FONT_XS, "EDIT: LISTEN  -  EDIT + KEY: ANOTHER", col_dim);
-        } else if (ui.page < NPAGES && PAGES[ui.page].group == G_HOME) {
+        } else if (ui.page < NPAGES && PAGES[ui.page].group == G_HOME && !(spool() && ef_rec_on())) {
             char t[24];
             t[0] = 0;
             if (cur_slot >= 0)
@@ -2374,6 +2425,21 @@ static void draw_knobs(void)
         int id, have = knob_text(k, lab, val, &v0, &v1, &id);
         if (!have) {
             cv_rect(cx - 6, cy, 12, 1, col_line);
+            continue;
+        }
+        if (spool() && ((id >= 0 && PI[id].kind >= PK_ENUM) || (id == -2) || ui.page == SCR_PRESETS ||
+                        ui.page == SCR_STORAGE || (ui.page == SCR_SYSTEM && k < 2) || (ui.page == SCR_AUDIO && k == 1))) {
+            const uint16_t kc = k == 2 ? col_label : col_k[k];   /* (a red chip reads as an error: K3's is steel) */
+            uint16_t c = lit ? col_text : kc;      /* SPOOL: a switch, a slot or a name as a chip, not a dial */
+            cv_rect(cx - 26, cy - 9, 52, 18, col_panel);
+            cv_rect(cx - 26, cy - 9, 52, 1, c);
+            cv_rect(cx - 26, cy + 8, 52, 1, c);
+            cv_rect(cx - 26, cy - 9, 1, 18, c);
+            cv_rect(cx + 25, cy - 9, 1, 18, c);
+            text_c(cx, cy - 7, &FONT_S, val, c);
+            if (id >= 0 && locked(id))
+                lock_icon(x0 + 48, KNOB_Y + 4, col_gray);
+            text_c(cx, KNOB_Y + 38, &FONT_T, lab, lit ? col_k[k] : col_gray);
             continue;
         }
         dial(cx, cy, v0, v1, col_k[k], col_line);
