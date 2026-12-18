@@ -1,0 +1,20 @@
+# SPOOL: build the firmware package on every push to the spool branch (and by hand from the Actions tab), with the
+# Firmware Hub's shared workflow, as release.yml does for a tag. A branch build makes no release: the package is the
+# run's "packages" artifact (Actions > the run > Artifacts). A tag (v*) still goes through release.yml.
+name: spool build
+
+on:
+  push:
+    branches: [spool]
+  workflow_dispatch:
+
+jobs:
+  build:
+    uses: zvenson/fm1-build/.github/workflows/build.yml@v1
+    permissions:
+      contents: write          # (asked by the shared workflow's release job, which runs for tags only)
+      id-token: write          # the signing certificate
+      attestations: write      # the attestation
+    with:
+      build: git submodule update --init --recursive base && python3 tools/build.py app --release "0.2.15-spool1"
+      packages: app/build/echofield-*.fwsc
