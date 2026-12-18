@@ -119,8 +119,11 @@ enum { CONFIRM_NONE, CONFIRM_OVERWRITE, CONFIRM_DELETE_PRESET, CONFIRM_DELETE_SA
 
 /* ================================================================ colours */
 static uint16_t col_k[4], col_bg, col_line, col_dim, col_gray, col_text, col_mode[MODE_COUNT], col_rec;
+static uint16_t col_tape, col_panel, col_label;   /* SPOOL's reels, rows and labels (the others: from their own colours) */
+static int spool(void) { return set.theme == THEME_SPOOL; }
 static void theme_apply(void)
 {
+    int m;
     col_bg = RGB(0, 0, 0);
     col_line = RGB(40, 40, 46);
     col_dim = RGB(78, 78, 88);
@@ -139,6 +142,27 @@ static void theme_apply(void)
         col_k[1] = RGB(48, 208, 122);
         col_k[2] = RGB(230, 230, 230);
         col_k[3] = RGB(255, 122, 26);
+    }
+    col_tape = col_dim;
+    col_panel = col_line;
+    col_label = col_text;
+    if (set.theme == THEME_SPOOL) {      /* SPOOL, studio steel: steel reels, white, VU amber, signal red */
+        col_bg = RGB(20, 24, 29);
+        col_line = RGB(42, 50, 59);
+        col_dim = RGB(78, 89, 101);
+        col_gray = RGB(147, 160, 173);
+        col_text = RGB(238, 241, 244);
+        col_rec = RGB(255, 77, 77);
+        col_tape = RGB(76, 90, 104);
+        col_panel = RGB(30, 36, 43);
+        col_label = RGB(201, 211, 221);
+        col_k[0] = RGB(255, 179, 71);
+        col_k[1] = col_label;
+        col_k[2] = col_rec;
+        col_k[3] = col_k[0];
+        for (m = 0; m < MODE_COUNT; m++)
+            col_mode[m] = col_k[0];
+        return;
     }
     col_mode[MODE_CLOUD] = col_k[0];
     col_mode[MODE_DUST] = col_k[2];
@@ -1584,6 +1608,78 @@ static void lock_icon(int32_t x, int32_t y, uint16_t c)
 #define KNOB_H 76
 #define MID_Y (FIELD_Y + 72)
 
+/* ================================================================ SPOOL's parts (theme SPOOL) */
+static void disc(int32_t cx, int32_t cy, int32_t r, uint16_t c)   /* a filled circle, row by row */
+{
+    int32_t dy;
+    for (dy = -r; dy <= r; dy++) {
+        int32_t w = (int32_t)fm_sqrtf((float)(r * r - dy * dy) + 0.5f);
+        cv_rect(cx - w, cy + dy, 2 * w + 1, 1, c);
+    }
+}
+static void ring(int32_t cx, int32_t cy, int32_t r, uint16_t c)   /* a circle's outline */
+{
+    int32_t i, n = r < 8 ? 48 : r * 6;
+    for (i = 0; i < n; i++)
+        cv_pset(cx + (int32_t)(fm_sin_turns((float)i / (float)n + 0.25f) * (float)r),
+                cy + (int32_t)(fm_sin_turns((float)i / (float)n) * (float)r), c);
+}
+/* a reel: the tape wound on it, the hub's ring, three spokes at turn t, the centre; braked: red pads either side */
+static void reel(int32_t cx, int32_t cy, int32_t r, float t, int brake)
+{
+    int32_t hub = r * 2 / 3, k;
+    disc(cx, cy, r, col_tape);
+    disc(cx, cy, hub, col_bg);
+    ring(cx, cy, hub, col_text);
+    for (k = 0; k < 3; k++) {
+        float an = t + (float)k / 3.0f;
+        cv_line(cx, cy, cx + (int32_t)(fm_sin_turns(an + 0.25f) * (float)(hub - 2)), cy + (int32_t)(fm_sin_turns(an) * (float)(hub - 2)),
+                col_text);
+    }
+    disc(cx, cy, r < 16 ? 1 : 3, col_text);
+    if (brake) {
+        cv_rect(cx - r - 3, cy - 3, 6, 6, col_rec);
+        cv_rect(cx + r - 2, cy - 3, 6, 6, col_rec);
+    }
+}
+/* the reels' turn: once a frame (the field is drawn in two bands), by the clock; they run while something sounds, faster
+ * with SCAN (backwards when it is below 0), stop under FREEZE */
+static float spool_turn;
+static uint32_t spool_frame, spool_ms;
+static void spool_step(void)
+{
+    const ef_ctl_t *c = ef_ctl();
+    uint32_t now = plat_ms();
+    float dt = (float)(now - spool_ms) * 0.001f, sp = 0.0f;
+    if (spool_frame == ui.frame)
+        return;
+    spool_frame = ui.frame;
+    spool_ms = now;
+    if (dt > 0.2f)
+        dt = 0.2f;
+    if (!c->freeze && (c->play || c->nnotes || ef_meter()->env > 0.01f))
+        sp = 0.18f + pv[P_SCAN] * 0.9f + (pv[P_SCAN] < 0.0f ? -0.36f : 0.0f);
+    spool_turn += sp * dt;
+    if (spool_turn > 1000.0f || spool_turn < -1000.0f)
+        spool_turn = 0.0f;
+}
+/* the deck above the sample: two reels, the take-up one fuller and slower, and the tape path between them */
+#define SP_CY (FIELD_Y + 36)
+#define SP_PATH (FIELD_Y + 78)
+static void spool_deck(void)
+{
+    const int br = ef_ctl()->freeze != 0;
+    spool_step();
+    reel(58, SP_CY, 28, spool_turn, br);
+    reel(182, SP_CY, 21, spool_turn * 1.33f, br);
+    cv_line(31, SP_CY + 8, 58, SP_PATH, col_tape);
+    cv_line(31, SP_CY + 9, 58, SP_PATH + 1, col_tape);
+    cv_rect(58, SP_PATH, 125, 2, col_tape);
+    cv_line(182, SP_PATH, 203, SP_CY + 6, col_tape);
+    cv_line(182, SP_PATH + 1, 203, SP_CY + 7, col_tape);
+}
+
+
 static void draw_head(void)
 {
     ef_ctl_t *c = ef_ctl();
@@ -1634,10 +1730,13 @@ static void draw_field_grains(int big)
     const ef_meter_t *m = ef_meter();
     int mode = (int)pv[P_MODE];
     uint16_t mc = col_mode[mode];
-    int32_t mid = big ? FIELD_Y + 78 : MID_Y, amp = big ? 52 : 40, i;
+    const int sp = spool() && !big;      /* SPOOL: the deck above, the sample on a strip below it */
+    int32_t mid = big ? FIELD_Y + 78 : sp ? FIELD_Y + 108 : MID_Y, amp = big ? 52 : sp ? 16 : 40, i;
     float ra = fm_minf(pv[P_START], pv[P_END]), rb = fm_maxf(pv[P_START], pv[P_END]);
     int32_t xa = (int32_t)(ra * 239.0f), xb = (int32_t)(rb * 239.0f), cx = (int32_t)m->center * 239 / 255,
             sw = (int32_t)m->spread * 240 / 255;
+    if (sp)
+        spool_deck();
     /* the spread around the playhead */
     if (sw > 0)
         cv_rect(cx - sw / 2, mid - amp - 4, sw < 2 ? 2 : sw, 2 * amp + 8, mix565(col_bg, mc, 40));
@@ -1649,7 +1748,14 @@ static void draw_field_grains(int big)
             hi = lo + 1;
         cv_rect(i, mid - hi, 1, hi - lo, c);
     }
-    if (big) {                           /* SAMPLE: the region's brackets */
+    if (big && spool()) {                /* SAMPLE, SPOOL: splice marks, a slanted cut with a cap */
+        cv_line(xa - 5, mid - amp - 8, xa + 5, mid + amp + 8, col_k[0]);
+        cv_line(xa - 4, mid - amp - 8, xa + 6, mid + amp + 8, col_k[0]);
+        cv_rect(xa - 8, mid - amp - 12, 14, 4, col_k[0]);
+        cv_line(xb - 5, mid - amp - 8, xb + 5, mid + amp + 8, col_text);
+        cv_line(xb - 4, mid - amp - 8, xb + 6, mid + amp + 8, col_text);
+        cv_rect(xb - 8, mid - amp - 12, 14, 4, col_text);
+    } else if (big) {                    /* SAMPLE: the region's brackets */
         cv_rect(xa, mid - amp - 8, 2, 2 * amp + 16, col_k[1]);
         cv_rect(xa, mid - amp - 8, 6, 2, col_k[1]);
         cv_rect(xa, mid + amp + 6, 6, 2, col_k[1]);
@@ -1673,12 +1779,12 @@ static void draw_field_grains(int big)
     }
     /* grains */
     for (i = 0; i < (int32_t)v->n && i < (int32_t)EF_VIS_N; i++) {
-        int32_t gx = (int32_t)v->x[i] * 239 / 255, gy = mid - (int32_t)v->pitch[i] * (big ? 2 : 3) / 2,
+        int32_t gx = (int32_t)v->x[i] * 239 / 255, gy = mid - (int32_t)v->pitch[i] * (big ? 2 : sp ? 1 : 3) / 2,
                 r = 1 + (int32_t)v->amp[i] / 80;
         uint32_t pan = v->pan[i];
         uint16_t c = pan < 128u ? mix565(col_k[0], col_text, pan * 2u) : mix565(col_text, col_k[3], (pan - 128u) * 2u);
-        if (gy < FIELD_Y + 4)
-            gy = FIELD_Y + 4;
+        if (gy < (sp ? SP_PATH + 8 : FIELD_Y + 4))
+            gy = sp ? SP_PATH + 8 : FIELD_Y + 4;
         if (gy > FIELD_Y + FIELD_H - 6)
             gy = FIELD_Y + FIELD_H - 6;
         cv_rect(gx - r, gy - r, 2 * r + 1, 2 * r + 1, c);
@@ -1688,7 +1794,7 @@ static void draw_field_grains(int big)
         for (i = 0; i < 16; i++) {
             int on = (m->pulse_pat >> i) & 1u;
             uint16_t c = i == m->pulse_step ? col_text : on ? mc : col_line;
-            cv_rect(8 + i * 14, FIELD_Y + 6, 10, on ? 6 : 2, c);
+            cv_rect(8 + i * 14, sp ? SP_PATH + 5 : FIELD_Y + 6, 10, on ? 6 : 2, c);
         }
     }
 }
@@ -1738,6 +1844,35 @@ static void draw_fx(void)                /* an OP-1-ish picture of the effect pa
             py = y;
         }
         cv_rect(x0 + (int32_t)(fm_log2f(fc / 20.0f) / fm_log2f(1000.0f) * (float)w), top, 1, h, b);
+    } else if (nm[0] == 'D' && spool()) {   /* DELAY, SPOOL: a tape echo, the loop, its record and play heads */
+        const int32_t cy = FIELD_Y + 56, ph = 64 + (int32_t)((pv[P_DLY_TIME] - 20.0f) / 980.0f * 112.0f);
+        float g = 1.0f;
+        char t[24];
+        int k;
+        for (i = 0; i < 200; i++) {      /* the loop of tape */
+            float s = fm_sin_turns((float)i / 200.0f), c = fm_sin_turns((float)i / 200.0f + 0.25f);
+            cv_rect(120 + (int32_t)(c * 96.0f), cy + (int32_t)(s * 40.0f), 2, 2, col_tape);
+        }
+        for (i = 0; i < 60; i++)         /* what the play head gives back to the record head: the feedback */
+            if ((i & 3) < 2 && pv[P_DLY_FB] > 0.02f) {
+                float u = 0.06f + 0.38f * (float)i / 60.0f, s = fm_sin_turns(-u - 0.06f), c = fm_sin_turns(-u + 0.19f);
+                cv_rect(120 + (int32_t)(c * 70.0f), cy + (int32_t)(s * 22.0f), 2, 1, col_k[0]);
+            }
+        for (k = 0; k < 9; k++) {        /* the repeats, fading by FEEDBACK; ECHO: how loud */
+            int32_t hh = (int32_t)(g * 28.0f * (k ? pv[P_DLY_MIX] * 0.8f + 0.2f : 1.0f)) + 1, x = 44 + k * 18;
+            cv_rect(x, cy + 4 - hh / 2, 5, hh, k == 0 ? col_text : (pv[P_DLY_PINGPONG] > 0.5f && (k & 1)) ? col_k[1] : col_k[0]);
+            g *= pv[P_DLY_FB];
+            if (g < 0.02f)
+                break;
+        }
+        cv_rect(44, cy + 36, 16, 10, col_rec);      /* the heads: record, then play at TIME's distance */
+        cv_rect(ph, cy + 36, 16, 10, col_text);
+        text_c(52, cy + 50, &FONT_T, "REC", col_rec);
+        text_c(ph + 8, cy + 50, &FONT_T, "PLAY", col_text);
+        pformat(P_DLY_TIME, pv[P_DLY_TIME], t);
+        if (pv[P_DLY_PINGPONG] > 0.5f)
+            text_cat(t, "  L-R");
+        text_r(234, FIELD_Y + FIELD_H - 16, &FONT_XS, t, col_gray);
     } else if (nm[0] == 'D') {           /* DELAY: the echoes, fading, left and right */
         float t = pv[P_DLY_TIME], g = 1.0f;
         int k;
@@ -1749,6 +1884,29 @@ static void draw_fx(void)                /* an OP-1-ish picture of the effect pa
             cv_rect(x, bot - hh, 5, hh, k == 0 ? col_text : (pv[P_DLY_PINGPONG] > 0.5f && (k & 1)) ? b : a);
             g *= pv[P_DLY_FB];
         }
+    } else if (nm[0] == 'R' && spool()) {   /* REVERB, SPOOL: rings of tape spreading from a small reel, shimmer as sparks */
+        const int32_t cy = FIELD_Y + 64;
+        const int nr = 2 + (int)(pv[P_REV_SIZE] * 5.0f + 0.5f);
+        char t[24];
+        int k;
+        spool_step();
+        for (k = nr - 1; k >= 0; k--) {
+            uint32_t fade = (uint32_t)(40 + k * (200 - (int)(pv[P_SPACE] * 120.0f)) / nr + (int)(pv[P_REV_DAMP] * 40.0f) * k / nr);
+            ring(120, cy, 16 + k * 8, mix565((k & 1) ? col_tape : col_gray, col_bg, fade > 240u ? 240u : fade));
+        }
+        reel(120, cy, 11, spool_turn, ef_ctl()->freeze != 0);
+        for (i = 0; i < (int32_t)(pv[P_SHIMMER] * 26.0f); i++)
+            cv_rect(66 + (i * 53 + (int32_t)ui.frame * 3) % 108, FIELD_Y + 4 + (i * 29 + (int32_t)ui.frame) % 22, 2, 2, col_k[0]);
+        t[0] = 0;
+        text_cat(t, "SIZE ");
+        {
+            char v[12];
+            pformat(P_REV_SIZE, pv[P_REV_SIZE], v);
+            text_cat(t, v);
+        }
+        cv_text(6, FIELD_Y + FIELD_H - 16, &FONT_XS, t, col_gray);
+        if (pv[P_SHIMMER] > 0.05f)
+            text_r(234, FIELD_Y + FIELD_H - 16, &FONT_XS, "SHIMMER +12", col_k[0]);
     } else if (nm[0] == 'R') {           /* REVERB: the tail, the shimmer above it */
         float t60 = 0.6f * fm_powf(24.0f, pv[P_REV_SIZE]), damp = pv[P_REV_DAMP];
         for (i = 0; i < w; i += 2) {
@@ -1764,7 +1922,9 @@ static void draw_fx(void)                /* an OP-1-ish picture of the effect pa
         const float sec = (float)(plat_ms() % 600000u) * 0.001f, wow = pv[P_TAPE_WOW];
         float ph = sec * 0.33f + fm_sin_turns(sec * 0.4f) * wow * 0.08f, wob = wow * 6.0f;
         int r, k;
-        for (k = 0; k < 2; k++) {
+        for (k = 0; k < 2 && spool(); k++)  /* SPOOL: the deck's own reels */
+            reel(k ? 172 : 68, FIELD_Y + 60, k ? 30 : 34, ph * (k ? 0.8f : 1.0f), 0);
+        for (k = 0; k < 2 && !spool(); k++) {
             int32_t cx = k ? 172 : 68, cy = FIELD_Y + 60;
             for (r = 0; r < 64; r += 1) {
                 float s = fm_sin_turns((float)r / 64.0f), cc = fm_sin_turns((float)r / 64.0f + 0.25f);
@@ -1777,7 +1937,8 @@ static void draw_fx(void)                /* an OP-1-ish picture of the effect pa
             }
         }
         for (i = 68; i < 172; i += 2)    /* the tape: its flutter travelling along it */
-            cv_rect(i, FIELD_Y + 100 + (int32_t)(fm_sin_turns((float)i / 40.0f + sec * 0.5f) * wob), 2, 2, a);
+            cv_rect(i, FIELD_Y + 100 + (int32_t)(fm_sin_turns((float)i / 40.0f + sec * 0.5f) * wob), 2, spool() ? 3 : 2,
+                    spool() ? col_tape : a);
         for (i = 0; i < (int32_t)(pv[P_TAPE_AGE] * 30.0f); i++)
             cv_pset(20 + (i * 73 + (int32_t)ui.frame * 7) % 200, FIELD_Y + 20 + (i * 41) % 110, col_dim);
     } else {                             /* MIX: the sound's stereo width and level (kept in presets) */
@@ -1823,6 +1984,13 @@ static void draw_presets(void)
             break;
         preset_label(p, t);
         c = p < (int)NUSER ? (pre.p[p].used ? col_text : col_dim) : col_gray;
+        if (spool()) {                   /* SPOOL: labelled boxes, a tab for the ones that hold a sound */
+            int full = p >= (int)NUSER || pre.p[p].used;
+            cv_rect(2, y - 1, 236, 15, p == ui.preset_cursor ? col_label : col_panel);
+            cv_rect(2, y - 1, 3, 15, full ? col_k[0] : col_line);
+            cv_text(10, y, &FONT_S, t, p == ui.preset_cursor ? col_bg : c);
+            continue;
+        }
         if (p == ui.preset_cursor) {
             cv_rect(2, y - 1, 236, 17, mix565(col_bg, col_k[0], 70));
             c = col_text;
@@ -1838,6 +2006,32 @@ static void draw_storage(void)           /* the bank's sectors by sample, and th
     int32_t y0 = FIELD_Y + 6;
     uint32_t free_s = bank_free_secs(-1);
     char t[32];
+    if (spool()) {                       /* SPOOL: a shelf of sixteen reels, the bank's use as a bar */
+        for (s = 0; s < BANK_SLOTS; s++) {
+            int32_t cx = 14 + (int32_t)(s % 4u) * 58, cy = FIELD_Y + 9 + (int32_t)(s / 4u) * 16;
+            int used = dir.slot[s].used, cur = (int)s == ui.store_cursor;
+            uint16_t edge = slot_state[s] == SLOT_DAMAGED ? col_rec : cur ? col_k[0] : used ? col_gray : col_line;
+            char nm[8];
+            disc(cx, cy, 7, used ? col_tape : col_bg);
+            ring(cx, cy, 7, edge);
+            if (cur)
+                ring(cx, cy, 8, edge);
+            disc(cx, cy, 1, used ? col_text : col_line);
+            nm[0] = 0;
+            if (used) {
+                for (i = 0; i < 6u && dir.slot[s].name[i]; i++)
+                    nm[i] = dir.slot[s].name[i];
+                nm[i] = 0;
+            } else
+                text_cpy(nm, "--", 8);
+            cv_text(cx + 11, cy - 5, &FONT_T, nm, (int)s == cur_slot ? col_k[0] : used ? col_text : col_dim);
+        }
+        y0 = FIELD_Y + 68;
+        i = BANK_NSEC - free_s;
+        cv_rect(6, y0, 228, 4, col_line);
+        cv_rect(6, y0, (int32_t)(228u * i / BANK_NSEC), 4, col_k[0]);
+        y0 -= 42;                        /* (the lines below at the plain page's offsets, + 24) */
+    } else
     for (i = 0; i < BANK_NSEC; i++) {
         uint16_t c = col_line;
         for (s = 0; s < BANK_SLOTS; s++)
@@ -1888,8 +2082,17 @@ static void draw_system(void)
     uint32_t k = 0, s;
     for (s = 0; s < BANK_SLOTS; s++)
         k += slot_state[s] == SLOT_OK;
-    cv_text(8, FIELD_Y + 6, &FONT_M, "ECHOFIELD", col_text);
-    cv_text(8, FIELD_Y + 32, &FONT_XS, "FM-1 GRANULAR SAMPLER  " APP_VERSION, col_gray);
+    if (spool()) {                       /* SPOOL: the deck in small, the name beside it */
+        spool_step();
+        reel(22, FIELD_Y + 20, 14, spool_turn, 0);
+        reel(56, FIELD_Y + 20, 14, spool_turn * 1.1f, 0);
+        cv_rect(22, FIELD_Y + 36, 35, 2, col_tape);
+        cv_text(80, FIELD_Y + 6, &FONT_M, "ECHOFIELD", col_text);
+        cv_text(80, FIELD_Y + 32, &FONT_XS, "SPOOL  " APP_VERSION, col_gray);
+    } else {
+        cv_text(8, FIELD_Y + 6, &FONT_M, "ECHOFIELD", col_text);
+        cv_text(8, FIELD_Y + 32, &FONT_XS, "FM-1 GRANULAR SAMPLER  " APP_VERSION, col_gray);
+    }
     t[0] = 0;
     int_text((int32_t)k, t);
     text_cat(t, " SAMPLES   ");
@@ -2188,18 +2391,25 @@ void app_splash(void)
 {
     band(0, 80);
     band_end(0);
-    band(80, 80);
-    {
-        int k;
+    {                                    /* this fork: SPOOL's deck at power-on, before the settings are read */
+        const uint8_t was = set.theme;
+        set.theme = THEME_SPOOL;
         theme_apply();
-        for (k = 0; k < 4; k++)
-            cv_rect(72 + k * 26, 84, 18, 18, col_k[k]);
-        text_c(120, 110, &FONT_L, "ECHOFIELD", col_text);
+        band(0, 80);
+        band_end(0);
+        band(80, 80);
+        reel(78, 116, 30, 0.05f, 0);
+        reel(162, 116, 30, 0.2f, 0);
+        cv_rect(78, 148, 85, 2, col_tape);
+        band_end(80);
+        band(160, 80);
+        text_c(120, 166, &FONT_L, "ECHOFIELD", col_text);
+        text_c(120, 204, &FONT_XS, "GRANULAR SAMPLER  -  SPOOL", col_k[0]);
+        cv_rect(96, 222, 48, 4, col_line);
+        cv_rect(96, 222, 30, 4, col_rec);
+        band_end(160);
+        set.theme = was;
     }
-    band_end(80);
-    band(160, 80);
-    text_c(120, 166, &FONT_XS, "GRANULAR SAMPLER FOR FM-1", col_gray);
-    band_end(160);
 }
 
 /* ================================================================ the frame */

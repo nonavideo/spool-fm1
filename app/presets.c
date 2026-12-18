@@ -12,8 +12,8 @@
 #define NUSER 16u
 #define NAME_N 12u
 
-enum { THEME_COLOUR, THEME_MONO, THEME_AMBER, NTHEMES };
-static const char *const THEME_NAME[NTHEMES] = {"COLOUR", "MONO", "AMBER"};
+enum { THEME_COLOUR, THEME_MONO, THEME_AMBER, THEME_SPOOL, NTHEMES };   /* SPOOL: the reel-to-reel skin (app.c spool()) */
+static const char *const THEME_NAME[NTHEMES] = {"COLOUR", "MONO", "AMBER", "SPOOL"};
 
 typedef struct {
     uint32_t magic;
@@ -65,7 +65,7 @@ static uint8_t locks[8];
 static void settings_defaults(void)
 {
     set.magic = SET_MAGIC;
-    set.theme = THEME_COLOUR;
+    set.theme = THEME_SPOOL;                /* (this fork: SPOOL from a fresh install) */
     set.midi_ch = 0;
     set.voices = 20;
     set.out_level = OUT_DEFAULT;
